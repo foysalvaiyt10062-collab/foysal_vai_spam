@@ -214,11 +214,13 @@ def _Session(host, port, state, uid, jwt, ts, key, iv, mode, tag, target_uid):
         s.sendall(bytes.fromhex(auth_hex))
         state["ready"] = True
         state["online" if tag == "ChaT" else "online2"] = True
-        time.sleep(0.5)
+        time.sleep(1.0) # অথেনটিকেশন শেষে অপেক্ষা
+        
         pkt = SendSq(uid, target_uid, key, iv)
         spam_count = 0
-        SPAM_LIMIT = 50
+        SPAM_LIMIT = 50 # এখানে ৫০ বার পাঠানোর লিমিট দেওয়া হলো
         s.settimeout(1.0)
+        
         while spam_count < SPAM_LIMIT:
             try:
                 s.sendall(pkt)
@@ -226,17 +228,20 @@ def _Session(host, port, state, uid, jwt, ts, key, iv, mode, tag, target_uid):
                 state["sent"] = state.get("sent", 0) + 1
             except:
                 return
+            
             try:
+                # সার্ভার রেসপন্স না দিলেও লুপ চলবে, কোনো ব্লক করবে না
                 resp = s.recv(9999)
-                if not resp:
-                    return
-                if len(resp) < 20:
-                    return
+                if resp:
+                    pass 
             except socket.timeout:
                 pass
             except:
                 return
-            time.sleep(0.5)
+            
+            # গেমের স্প্যাম ফিল্টার এড়াতে ১.২ সেকেন্ড অপেক্ষা
+            time.sleep(1.2) 
+            
         return
     except:
         return
