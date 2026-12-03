@@ -1,6 +1,6 @@
 from flask import Flask, request, jsonify
-import os, json, requests, time, socket, random, urllib3
-from Crypto.Util.Padding import pad
+import os, json, requests, time, ssl, random, socket, threading, urllib3
+from Crypto.Util.Padding import pad, unpad
 from Crypto.Cipher import AES
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -9,6 +9,7 @@ app = Flask(__name__)
 
 xK, xV = b'Yg&tc%DEuh6%Zc^8', b'6oyZDr22E3ychjM%'
 
+# ================= PROTOBUF & ENCRYPTION HELPERS =================
 def EnV_VaRiAnT(n):
     d = []
     while True:
@@ -83,8 +84,7 @@ def CrEaTe_ProTo(fields):
     packet = bytearray()
     for field, value in fields.items():
         if isinstance(value, dict):
-            nested_packet = CrEaTe_ProTo(value)
-            packet.extend(CrEaTe_LenGTh(field, nested_packet))
+            packet.extend(CrEaTe_LenGTh(field, CrEaTe_ProTo(value)))
         elif isinstance(value, int):
             packet.extend(CrEaTe_VarianT(field, value))
         elif isinstance(value, str) or isinstance(value, bytes):
@@ -105,13 +105,11 @@ def GeneRaTePk(Pk, N, K, V):
     else: HeadEr = N + "00000"
     return bytes.fromhex(HeadEr + _ + PkEnc)
 
-def CreateSquad(Nu, K, V):
-    fields = {1: 2, 2: {1: 1, 2: int(Nu)}}
-    return GeneRaTePk(CrEaTe_ProTo(fields).hex(), '0515', K, V)
-
-def SendSquadInvite(Nu, TargetUid, K, V):
-    fields = {1: 15, 2: {1: int(TargetUid), 2: 1, 3: int(Nu)}}
-    return GeneRaTePk(CrEaTe_ProTo(fields).hex(), '0515', K, V)
+def SendSq(bot_uid, uid, K, V):
+    Vals = [1048576, 32768, 2048, 64, 11233, 262144]
+    r = random.choice(Vals)
+    fields = {1: 33, 2: {1: int(uid), 2: "ME", 3: 1, 4: 1, 6: "yyt", 7: 330, 8: 1000, 9: 100, 10: "DZ", 12: 1, 13: int(uid), 16: 1, 17: {2: 159, 4: "y[WW", 6: 11, 8: "1.132.9", 9: 3, 10: 1}, 18: 306, 19: 18, 24: 902027027, 26: {}, 27: {1: 11, 2: int(bot_uid), 3: 1000}, 28: {}, 31: {1: 1, 2: r}, 32: r, 34: {1: int(bot_uid), 2: 8, 3: "\u0010\u0015\b\n\u000b\u0013\f\u000f\u0011\u0004\u0007\u0002\u0003\r\u000e\u0012\u0001\u0005\u0006"}}}
+    return GeneRaTePk(str(CrEaTe_ProTo(fields).hex()), '0515', K, V)
 
 def PyL(access_token, open_id):
     P = {}
@@ -140,7 +138,7 @@ def Strip_MajorLogin_Prefix(body):
     try:
         if 8 in Parse_ProToBuF(body[64:]): return body[64:]
     except: pass
-    return body
+    return body[64:]
 
 def GeT_AccEss(uid, password):
     url = "https://100067.connect.garena.com/api/v2/oauth/guest/token:grant"
@@ -205,23 +203,70 @@ def _TuneSock(s):
         s.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
     except: pass
 
+# ================= BACKGROUND WORKER LOGIC =================
+def _Session(host, port, state, uid, jwt, ts, key, iv, mode, tag, target_uid):
+    s = None
+    try:
+        s = socket.create_connection((host, int(port)), timeout=15)
+        s.settimeout(20)
+        _TuneSock(s)
+        auth_hex = BuildAuthToken(uid, jwt, ts, key, iv, mode=mode)
+        s.sendall(bytes.fromhex(auth_hex))
+        state["ready"] = True
+        state["online" if tag == "ChaT" else "online2"] = True
+        time.sleep(0.5)
+        pkt = SendSq(uid, target_uid, key, iv)
+        spam_count = 0
+        SPAM_LIMIT = 50
+        s.settimeout(1.0)
+        while spam_count < SPAM_LIMIT:
+            try:
+                s.sendall(pkt)
+                spam_count += 1
+                state["sent"] = state.get("sent", 0) + 1
+            except:
+                return
+            try:
+                resp = s.recv(9999)
+                if not resp:
+                    return
+                if len(resp) < 20:
+                    return
+            except socket.timeout:
+                pass
+            except:
+                return
+            time.sleep(0.5)
+        return
+    except:
+        return
+    finally:
+        state["online" if tag == "ChaT" else "online2"] = False
+        state["ready"] = False
+
+def ChaT(host, port, state, uid, jwt, ts, key, iv, target_uid):
+    _Session(host, port, state, uid, jwt, ts, key, iv, "online", "ChaT", target_uid)
+
+def OnLinE(host2, port2, state, uid, jwt, ts, key, iv, target_uid):
+    _Session(host2, port2, state, uid, jwt, ts, key, iv, "chat", "OnLinE", target_uid)
+
+# ================= FLASK ROUTES =================
 @app.route("/", methods=["GET"])
 def home():
-    return jsonify({"api": "Squad Invite Spam API", "status": "running"})
+    return jsonify({"api": "Room Spam API", "status": "running"})
 
-@app.route("/invite", methods=["GET"])
-def handle_invite():
+@app.route("/spam", methods=["GET"])
+def handle_spam():
     uid = request.args.get("uid")
     pwd = request.args.get("pwd")
     target = request.args.get("target")
-    count = request.args.get("count", "20") # ডিফল্ট ২০ বার
 
     if not all([uid, pwd, target]):
         return jsonify({"error": "uid, pwd, target প্যারামিটারগুলো দিতে হবে"}), 400
 
     try:
         td = GeT_AccEss(uid, pwd)
-        if not td: return jsonify({"error": "OAuth Failed. পাসওয়ার্ড চেক করুন।"}), 500
+        if not td: return jsonify({"error": "OAuth Failed"}), 500
         
         access_token = td["access_token"]; open_id = td["open_id"]
         login_payload = PyL(access_token, open_id)
@@ -250,45 +295,25 @@ def handle_invite():
             return v.decode() if isinstance(v, bytes) else v
 
         func_addr = gs(14)
-        if not func_addr: return jsonify({"error": "No func_addr found"}), 500
-        ip_online, port_online = func_addr.split(":")
+        info_addr = gs(32)
+        if not func_addr or not info_addr: return jsonify({"error": "No ip:port found"}), 500
+        
+        ip, port = func_addr.split(":")
+        ip2, port2 = info_addr.split(":")
 
         if not account_id: account_id = gv(1) or gv(5) or 0
-        auth_online = BuildAuthToken(account_id, jwt, ts, key, iv, mode="online")
-
-        # গেম সার্ভারে কানেক্ট করা
-        s = socket.create_connection((ip_online, int(port_online)), timeout=15)
-        s.settimeout(5.0)
-        _TuneSock(s)
+        state = {"sent": 0, "online": False, "online2": False, "ready": False}
         
-        # ১. অথেনটিকেশন পাঠানো
-        s.sendall(bytes.fromhex(auth_online))
-        time.sleep(1.5) # সার্ভার রেসপন্স নেওয়ার জন্য অপেক্ষা
+        # ব্যাকগ্রাউন্ডে থ্রেড শুরু করা
+        t1 = threading.Thread(target=ChaT, args=(ip, port, state, account_id, jwt, ts, key, iv, target), daemon=True)
+        t2 = threading.Thread(target=OnLinE, args=(ip2, port2, state, account_id, jwt, ts, key, iv, target), daemon=True)
+        t1.start()
+        t2.start()
 
-        # ২. স্কোয়াড তৈরি করা
-        s.sendall(CreateSquad(1, key, iv))
-        time.sleep(1.5) # স্কোয়াড তৈরি হওয়ার জন্য অপেক্ষা
-
-        sent_count = 0
-        max_count = int(count)
-        
-        # ৩. ইনভাইট পাঠানোর লুপ
-        for i in range(1, max_count + 1):
-            try:
-                invite = SendSquadInvite(i, target, key, iv)
-                s.sendall(invite)
-                sent_count += 1
-            except socket.timeout:
-                pass
-            except (ConnectionResetError, BrokenPipeError, OSError):
-                break
-            time.sleep(0.3) # প্যাকেট পাঠানোর মাঝে ০.৩ সেকেন্ড গ্যাপ
-
-        s.close()
-        
+        # সাথে সাথে রেসপন্স পাঠানো
         return jsonify({
             "status": "success",
-            "message": f"সফলভাবে {sent_count} টি ইনভাইট পাঠানো হয়েছে",
+            "message": "স্প্যাম প্রসেস ব্যাকগ্রাউন্ডে শুরু হয়েছে!",
             "target": target,
             "uid": uid
         })
