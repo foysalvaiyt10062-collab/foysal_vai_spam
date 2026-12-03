@@ -214,14 +214,14 @@ def handle_invite():
     uid = request.args.get("uid")
     pwd = request.args.get("pwd")
     target = request.args.get("target")
-    count = request.args.get("count", "50") # ডিফল্ট ৫০ বার
+    count = request.args.get("count", "20") # ডিফল্ট ২০ বার
 
     if not all([uid, pwd, target]):
         return jsonify({"error": "uid, pwd, target প্যারামিটারগুলো দিতে হবে"}), 400
 
     try:
         td = GeT_AccEss(uid, pwd)
-        if not td: return jsonify({"error": "OAuth Failed"}), 500
+        if not td: return jsonify({"error": "OAuth Failed. পাসওয়ার্ড চেক করুন।"}), 500
         
         access_token = td["access_token"]; open_id = td["open_id"]
         login_payload = PyL(access_token, open_id)
@@ -256,19 +256,23 @@ def handle_invite():
         if not account_id: account_id = gv(1) or gv(5) or 0
         auth_online = BuildAuthToken(account_id, jwt, ts, key, iv, mode="online")
 
+        # গেম সার্ভারে কানেক্ট করা
         s = socket.create_connection((ip_online, int(port_online)), timeout=15)
         s.settimeout(5.0)
         _TuneSock(s)
+        
+        # ১. অথেনটিকেশন পাঠানো
         s.sendall(bytes.fromhex(auth_online))
-        time.sleep(0.5)
+        time.sleep(1.5) # সার্ভার রেসপন্স নেওয়ার জন্য অপেক্ষা
 
+        # ২. স্কোয়াড তৈরি করা
         s.sendall(CreateSquad(1, key, iv))
-        time.sleep(0.5)
+        time.sleep(1.5) # স্কোয়াড তৈরি হওয়ার জন্য অপেক্ষা
 
         sent_count = 0
         max_count = int(count)
         
-        # এখানে while True এর বদলে নির্দিষ্ট সংখ্যক লুপ দেওয়া হয়েছে
+        # ৩. ইনভাইট পাঠানোর লুপ
         for i in range(1, max_count + 1):
             try:
                 invite = SendSquadInvite(i, target, key, iv)
@@ -278,7 +282,7 @@ def handle_invite():
                 pass
             except (ConnectionResetError, BrokenPipeError, OSError):
                 break
-            time.sleep(0.1)
+            time.sleep(0.3) # প্যাকেট পাঠানোর মাঝে ০.৩ সেকেন্ড গ্যাপ
 
         s.close()
         
